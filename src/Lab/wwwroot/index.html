@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f5f0">
+  <title>Architecture Lab · Community fund</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:,">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap top">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="37" height="37" fill="none" aria-hidden="true">
+        <path fill="#233c38" d="M2 13 20 3l18 10-18 10z"/>
+        <path stroke="#168165" stroke-width="4" d="m3 19 17 9 17-9"/>
+        <path stroke="#233c38" stroke-width="4" d="m3 26 17 9 17-9"/>
+      </svg>
+      Architecture Lab <span class="crumb">Community fund</span>
+    </div>
+    <div class="session"><span class="dot"></span>Local session</div>
+  </div></header>
+  <main class="wrap">
+    <nav aria-label="Choose an implementation" id="designs"></nav>
+    <section class="heading">
+      <div><h1 id="title">Community fund</h1><p id="intro"></p></div>
+      <button id="reset" class="soft">↺ &nbsp;Reset design</button>
+    </section>
+    <div class="layout">
+      <div class="column">
+        <section class="paper" aria-label="Fund balance">
+          <div class="row">
+            <h2>Fund balance</h2><span class="label" id="source">100 credits</span>
+          </div>
+          <div id="balance"></div>
+        </section>
+        <section class="paper">
+          <div class="row">
+            <h2>Grant requests</h2>
+            <button class="soft" id="new">＋ New request</button>
+          </div>
+          <p class="note">Two other members must agree. Each member votes once.</p>
+          <div id="grants"></div>
+        </section>
+      </div>
+      <aside id="panel" class="inspector"></aside>
+    </div>
+    <section class="paper journal">
+      <div class="row"><h2>Session log</h2><button class="soft" id="inspect">View JSON</button></div>
+      <div id="history" role="status" aria-live="polite"></div>
+    </section>
+    <footer>Each design has its own temporary database. Stopping the lab clears this session.</footer>
+  </main>
+  <dialog id="create">
+    <form id="proposal">
+      <h2>New grant request</h2>
+      <label>Request ID<input name="id" required maxlength="40" pattern="[a-zA-Z0-9_\-]+" autocomplete="off"></label>
+      <label>Requester<select name="member"><option>Ayu</option><option>Bima</option><option>Citra</option><option>Deni</option></select></label>
+      <label>Credits<input name="amount" type="number" min="1" max="100" value="30" required></label>
+      <div class="row"><button class="soft" type="button" data-close>Cancel</button><button class="primary">Submit request</button></div>
+    </form>
+  </dialog>
+  <dialog id="json"><div class="row"><h2>Last response</h2><button class="soft" data-close>Close</button></div><pre></pre></dialog>
+  <div id="notice" role="alert" hidden></div>
+</body>
+</html>

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Fund.Application/Fund.Application.csproj" />
+    <ProjectReference Include="../Fund.Storage/Fund.Storage.csproj" />
+  </ItemGroup>
+</Project>

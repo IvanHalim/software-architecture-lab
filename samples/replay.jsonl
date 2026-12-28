@@ -1,0 +1,10 @@
+{"op":"propose","id":"G-01","member":"Ayu","amount":60}
+{"op":"vote","id":"G-01","member":"Bima","yes":true}
+{"op":"propose","id":"G-02","member":"Bima","amount":50}
+{"op":"vote","id":"G-02","member":"Ayu","yes":true}
+{"op":"vote","id":"G-01","member":"Citra","yes":true}
+{"op":"vote","id":"G-02","member":"Deni","yes":true}
+{"op":"project"}
+{"op":"replay","revision":4}
+{"op":"replay","revision":5}
+{"op":"rebuild"}

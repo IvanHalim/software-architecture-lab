@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="src/Fund.Domain/Fund.Domain.csproj" />
+  <Project Path="src/Fund.Application/Fund.Application.csproj" />
+  <Project Path="src/Fund.Storage/Fund.Storage.csproj" />
+  <Project Path="src/Fund.Adapters/Fund.Adapters.csproj" />
+  <Project Path="src/Fund.Events/Fund.Events.csproj" />
+  <Project Path="src/Fund.Payouts/Fund.Payouts.csproj" />
+  <Project Path="src/Lab/Lab.csproj" />
+  <Project Path="tests/Lab.Tests/Lab.Tests.csproj" />
+</Solution>
