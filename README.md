@@ -4,7 +4,7 @@
 
 Explore where to put a business rule, what a transaction protects and how the system recovers when another process goes offline. Each experiment includes runnable code, a shared behavioral contract and a way to inspect the resulting state.
 
-[Guided notebook](notebooks/01_Architecture_Walkthrough.ipynb) · [Lab exercises](docs/labs.md) · [Architecture](docs/architecture.md) · [CLI and API](docs/reference.md) · [Measurements](docs/benchmark.md)
+[Walkthrough](notebooks/01_Architecture_Walkthrough.ipynb) · [Receipt recovery](notebooks/02_Receipt_Recovery.ipynb) · [Outbox scheduling](notebooks/03_Outbox_Scheduling.ipynb) · [Lab exercises](docs/labs.md) · [Architecture](docs/architecture.md) · [CLI and API](docs/reference.md) · [Measurements](docs/benchmark.md)
 
 ![The local workbench shows Ayu's 60-credit reservation, Bima's pending request and a worker ready to lose its first reply.](docs/workbench.png)
 
@@ -25,6 +25,14 @@ Open **[http://127.0.0.1:5080](http://127.0.0.1:5080)**. Stop the server with Ct
 2. **Reverse a reservation.** Reset Modular, select **Provider declines** and dispatch. The fund has 100 available again. Vote Yes on G-02. The previously unaffordable 50-credit grant can proceed.
 3. **Read stale information.** Open **Event sourcing**. The query view shows 100 available, while the write side has 40. Vote Yes on G-02. The vote fails. Select **Catch up** and then **Replay revision** at revision 4 to see both states.
 
+## Two investigations in v0.2
+
+**How can a 100-credit fund pay out 110 while its books still balance?** At `d70ca07` an HTTP 200 reply without a `paid` field became a decline. The provider had paid Ayu 60, but the fund released her reservation and authorized Bima's 50. Its local totals still added up because available credits are calculated by subtraction.
+
+In **Modular**, start with **60 + 50** and try voting Yes on G-02 as Deni. Choose **Omit paid after commit**, dispatch and repeat Deni's vote. You should still see 40 available and 60 reserved. Retry normally or choose **Reconcile** to look up the existing receipt. [Follow the same key across a restart](notebooks/02_Receipt_Recovery.ipynb) and compare both ledgers.
+
+**How can a healthy transfer proceed when an older one keeps failing?** Under **Change setup**, choose **60 + 40** and keep **G-01 returns HTTP 503** selected. Eight immediate dispatches all reach G-01. Start over with **Scheduled** and dispatch twice at tick 0. G-02 pays 40 while G-01 waits. Advance to ticks 1 and 3 and retry at each. The third failure sends G-01 to review with 60 still reserved. [Compare attempts and recovery paths](notebooks/03_Outbox_Scheduling.ipynb).
+
 ## What changes between designs?
 
 | Design and entry point | Persistence and boundary | Question to investigate |
@@ -41,38 +49,48 @@ The common comparison ends at reservation. The modular experiment extends that p
 
 Ayu, Bima, Citra and Deni share **100 fictional credits**. Anyone can request 1–100 credits. The requester sits out. Each other member gets one ballot. Two Yes votes reserve the full amount. Two No votes close the request. If credits are insufficient, the decisive ballot rolls back and the member may vote again later.
 
-**Available + reserved + paid = 100** at every committed step. The [policy](src/Fund.Domain/Policy.cs) is shared. The way each design persists and protects a decision varies.
+**Available + reserved + paid = 100** at every committed step. The [policy](src/Fund.Domain/Policy.cs) is shared. For payouts, also check **local paid ≤ provider paid ≤ local paid + reserved ≤ 100** when work is paused. Count only paid receipts for this fund's keys. [Check each transfer too](docs/architecture.md#04--what-if-a-reply-goes-missing).
 
 ## Run the experiments
 
 ```sh
 # Restore the committed package graph and run the contract, race and recovery tests
 dotnet restore --locked-mode
-dotnet build -c Release --no-restore
-dotnet test -c Release --no-build
+dotnet build -c Release --no-restore -m:1
+dotnet test -c Release --no-build -m:1
+dotnet run --project src/Lab -c Release --no-build -- demo
 
 # Print one JSON observation per input line
 dotnet run --project src/Lab -c Release --no-build -- run --design events --file samples/replay.jsonl
 dotnet run --project src/Lab -c Release --no-build -- run --design modular --file samples/lost-reply.jsonl
 
+# Inspect the two-ledger trace, then compare dispatch policies and both review outcomes
+lab=src/Lab/bin/Release/net10.0/Lab.dll
+dotnet "$lab" run --design modular --file samples/missing-decision.jsonl
+dotnet "$lab" run --design modular --file samples/immediate.jsonl
+dotnet "$lab" run --design modular --policy scheduled --file samples/scheduled.jsonl
+dotnet "$lab" run --design modular --policy scheduled --file samples/reconcile.jsonl
+
 # Warm up, rotate the design order and write raw batch times
 dotnet run --project src/Lab -c Release --no-build -- bench --rounds 10 --csv results/benchmark.csv
 ```
 
-For the [two-process exercise](docs/labs.md#5--take-the-provider-offline), run a second ASP.NET Core host. For automated end-to-end checks, use Python 3.10+ after the Release build. Both scripts use the standard library.
+For the [two-process exercise](docs/labs.md#5--take-the-provider-offline), run a second ASP.NET Core host. After the Release build, use Node.js for the JavaScript syntax check and Python 3.10+ for the end-to-end checks. Both Python scripts use the standard library.
 
 ```sh
+node --check src/Lab/wwwroot/app.js
 python scripts/check_samples.py
 python scripts/smoke.py
 ```
 
 ### Walk through the code in Jupyter
 
-Open [01_Architecture_Walkthrough.ipynb](notebooks/01_Architecture_Walkthrough.ipynb) to read the saved outputs, or run the following in a Python 3.10+ virtual environment. The notebook builds and calls the same .NET application, inspects SQLite files and plots batch times. It accepts either the repository root or the notebook directory as its working directory.
+Start with [the five designs](notebooks/01_Architecture_Walkthrough.ipynb) or go straight to [receipt recovery](notebooks/02_Receipt_Recovery.ipynb) or [scheduling](notebooks/03_Outbox_Scheduling.ipynb). Each notebook has saved results and can independently build and run the .NET application from the repository or notebook directory. In a Python 3.10+ virtual environment, run the following to execute each notebook in a fresh kernel and open the collection.
 
 ```sh
 python -m pip install -r notebooks/requirements.txt
-python -m jupyterlab notebooks/01_Architecture_Walkthrough.ipynb
+python -m jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=180 --ExecutePreprocessor.record_timing=False notebooks/*.ipynb
+python -m jupyterlab notebooks
 ```
 
 ### Where to continue

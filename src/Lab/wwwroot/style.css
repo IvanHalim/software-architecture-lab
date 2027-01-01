@@ -66,6 +66,15 @@ select,input{border:1px solid #c9d6ce;padding:9px 10px;font-size:14px;background
 .box .row+.row{margin-top:9px}
 .box span,.box small{font-size:13px;color:#daeee5}.box b{font-size:14px;overflow-wrap:anywhere}
 .stamp{color:#b1ccbf;font-size:11px}
+.clock{margin-top:8px}
+.transfer{border-top:1px solid #40615a;margin-top:17px;padding-top:10px;overflow-wrap:anywhere;font-size:13px}
+.transfer .row,.transfer p,.transfer .actions{margin-top:6px}
+.transfer h3{margin:0;font-size:15px}
+.transfer code{font:inherit;user-select:all}
+.transfer p,.inspector .warning{font-size:13px}
+.inspector .warning{color:#ffd497;overflow-wrap:anywhere}
+.transfer .actions{display:flex;flex-wrap:wrap;gap:8px}
+.transfer .actions:empty{display:none}
 .inspector .step{margin:18px 0;display:flex;align-items:baseline;gap:13px}
 .step strong{font-weight:600}.step .index{color:var(--mint);background:#2c534a}
 .inspector input[type=range]{accent-color:#aeeacd;width:100%;padding:0;margin:8px 0 0}

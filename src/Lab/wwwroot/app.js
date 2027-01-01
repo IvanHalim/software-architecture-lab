@@ -25,7 +25,9 @@ const paths = {
 };
 const faultTips = {
   lostReply: "The provider saves its decision. The local worker stops before acknowledging it.",
-  none: "Send the oldest pending transfer. A retry uses the same delivery key.",
+  missingDecision: "The provider saves its decision, then the reply loses its paid field. Can the fund release the credits?",
+  offlineFirst: "Only G-01 returns HTTP 503. G-02 can pay as soon as the worker selects it.",
+  none: "Send the next transfer. A retry uses the same key and retrieves any saved decision.",
   unavailable: "The provider is offline. Credits stay reserved for a later attempt.",
   decline: "A new transfer is declined and credits return to the fund. Existing receipts still win."
 };
@@ -37,10 +39,14 @@ const reasons = {
   invalid_id: "Use letters, digits, hyphens or underscores for the request ID."
 };
 const messages = {
-  Interrupted: "Reply lost. Retry normally and check that the receipt count stays the same.",
-  Retry: "Provider unavailable. The queue will keep the transfer for a retry.",
-  Paid: "Payment confirmed. The reservation is now a completed payout.",
-  Released: "Payment declined. The reservation was released. Try voting Yes on G-02.",
+  Interrupted: "Reply lost. The provider saved a decision.",
+  Retry: "The transfer stays reserved for a retry.",
+  Unresolved: "No decision confirmed. The fund keeps its current state.",
+  Deferred: "Nothing is due yet. Advance the clock to try again.",
+  Review: "Manual review required. Check the provider receipt.",
+  Resumed: "New retry cycle. The delivery key stays the same.",
+  Paid: "Payment confirmed.",
+  Released: "Decline confirmed. The credits are available again.",
   Empty: "There are no pending transfers."
 };
 let design = "modular";
@@ -48,6 +54,7 @@ let last, busy = false, noticeTimer;
 const logs = {};
 const pad = value => String(value).padStart(2, "0");
 const members = ["Ayu", "Bima", "Citra", "Deni"];
+const openingAmount = out => out.head.grants.find(g => g.id === "G-02").amount;
 const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
@@ -60,14 +67,20 @@ function alertUser(message) {
 }
 function summary(input, out) {
   if (out.error) return reasons[out.error] || out.error;
-  if (out.delivery) return messages[out.delivery];
+  if (out.delivery) {
+    const id = input.id || last?.nextId;
+    const message = messages[out.delivery] || out.delivery;
+    return [`Tick ${out.tick}`, id, message, out.reason].filter(Boolean).join(" · ");
+  }
   switch (input.op) {
+    case "advance": return `Advanced to tick ${out.tick}. Queue state · ${out.queueState}.`;
     case "propose": return `${input.member} requested ${input.amount} credits for ${input.id}.`;
     case "vote": return `${input.member} voted ${input.yes ? "Yes" : "No"} on ${input.id}.`;
     case "project": return `Projection caught up to event ${out.cursor}.`;
     case "rebuild": return `Rebuilt ${out.view.grants.length} grant cards from ${out.events.length} events.`;
     case "replay": return `At revision ${input.revision}, ${out.historical.available} credits were available.`;
-    default: return "Ayu secured 60 credits. Bima needs one more Yes vote for 50.";
+    default: return out.policy ? `${out.policy} retries · Tick ${out.tick} · ${out.head.reserved} credits reserved.` :
+      "Ayu secured 60 credits. Bima needs one more Yes vote for 50.";
   }
 }
 async function send(input, target = design) {
@@ -82,13 +95,13 @@ async function send(input, target = design) {
     const out = await response.json();
     if (!response.ok && response.status !== 409) throw Error(out.error || "Check the request.");
     design = target;
-    last = out;
     if (!logs[design] || input.op === "reset") logs[design] = [];
     if (input.op !== "read" || logs[design].length === 0) {
       const text = summary(input, out);
       logs[design].unshift({label:input.op, text, bad: Boolean(out.error)});
       if (out.error) alertUser(text);
     }
+    last = out;
     render(out);
   } catch (e) {
     alertUser("Unable to complete this step. " + e.message);
@@ -126,30 +139,64 @@ function render(out) {
   $("#history").innerHTML = logs[design].slice(0,6).map(item =>
     `<div class="log ${item.bad ? "bad" : ""}"><code>${item.label}</code>${escape(item.text)}</div>`).join("");
 }
+function transferRow(row, out) {
+  const id = escape(row.transfer.grantId);
+  const stage = out.head.grants.find(g => g.id === row.transfer.grantId).stage;
+  const status = row.done ? stage : row.review ? "Manual review" : `Due at tick ${row.nextTick}`;
+  const cycle = out.policy === "Scheduled" ? ` total · ${row.cycleAttempts} of 3 this cycle` : "";
+  const actions = row.actions.filter(op => op === "reconcile" || op === "resume").map(op => {
+    const label = op === "resume" ? "Resume" : "Reconcile";
+    return `<button class="soft" data-op="${op}" data-id="${id}" aria-label="${label} ${id}">${label}</button>`;
+  });
+  return `<section class="transfer">
+    <div class="row"><h3>${id} · ${row.transfer.amount} credits</h3>
+      <span class="${row.review ? "warning" : ""}">${status}</span></div>
+    <div class="row"><span>Delivery attempts</span><b>${row.attempts}${cycle}</b></div>
+    ${row.lastFailure ? `<p class="warning">Last failure · ${escape(row.lastFailure)}</p>` : ""}
+    <div class="row stamp"><span>Key</span><code>${escape(row.transfer.key)}</code></div>
+    ${row.review ? "<p>Reconcile checks the receipt without sending a payment. Resume allows three more attempts with this key.</p>" : ""}
+    <div class="actions">${actions.join("")}</div></section>`;
+}
 function renderQueue(out) {
-  const queue = out.outbox.filter(e => !e.done);
-  const current = queue[0] || out.outbox.at(-1);
-  const selected = out.outbox.length === 1 && current.attempts === 0 ? "lostReply" : "none";
-  const label = queue.length ? (current.attempts > 0 ? "Retry transfer" : "Dispatch transfer") : "Queue is empty";
+  const next = out.outbox.find(row => row.transfer.grantId === out.nextId);
+  let state = out.queueState;
+  if (next) state += ` · ${escape(out.nextId)} next`;
+  if (state === "Deferred") {
+    const waiting = out.outbox.filter(row => row.nextTick != null);
+    state += ` · due at tick ${Math.min(...waiting.map(row => row.nextTick))}`;
+  }
+  const first = next?.attempts === 0 && out.outbox.length === 1;
+  const selected = openingAmount(out) === 40 ? "offlineFirst" : first ? "lostReply" : "none";
+  const label = next?.attempts ? "Retry transfer" : "Dispatch transfer";
+  const showReason = out.reason && !out.outbox.some(row => row.lastFailure === out.reason);
+  const focus = document.activeElement.id;
   $("#panel").innerHTML = `<div class="kicker">Experiment 04 &nbsp; / &nbsp; Outbox</div>
-    <h2>Payout worker</h2>
-    <p>Lose the first reply, then retry. Watch the number of attempts and provider receipts.</p>
+    <div class="row"><h2>Payout worker</h2><button class="soft" id="change">Change setup</button></div>
+    <div class="row clock"><p>${out.policy} retries · Tick ${out.tick}</p><button class="soft" id="advance">Advance 1 tick</button></div>
     <div class="box">
-      <div class="row"><span>Pending transfers</span><b>${queue.length}</b></div>
-      <div class="row"><span>${current?.done ? "Last" : "Next"} transfer</span><b>${escape(current?.transfer.grantId || "—")} · ${current?.transfer.amount || 0} credits</b></div>
-      <div class="row"><span>Delivery attempts</span><b>${current?.attempts || 0}</b></div>
+      <div class="row"><span>Queue</span><b id="queueState" tabindex="-1">${state}</b></div>
       <div class="row"><span>Provider receipts</span><b>${out.receipts ?? "Remote ledger"}</b></div>
     </div>
-    <label for="fault">Delivery condition</label><select id="fault">
-      <option value="lostReply">Lose reply after commit</option><option value="none">Normal delivery</option>
-      <option value="unavailable">Provider offline</option><option value="decline">Provider declines</option></select>
-    <p class="tip" id="tip"></p>
-    <button id="dispatch" class="primary" ${queue.length ? "" : "disabled"}>${label} &nbsp; →</button>
-    <hr><div class="row"><span class="stamp">Delivery key</span><span class="stamp">${current?.transfer.key.slice(0,16) || "—"}…</span></div>`;
+    <div ${next ? "" : "hidden"}>
+      <label for="fault">Delivery condition</label><select id="fault" aria-describedby="tip">
+        <option value="lostReply">Lose reply after commit</option><option value="none">Normal delivery</option>
+        <option value="missingDecision">Omit paid after commit</option>
+        <option value="offlineFirst">G-01 returns HTTP 503</option>
+        <option value="unavailable">Provider offline</option><option value="decline">Provider declines</option></select>
+      <p class="tip" id="tip"></p>
+      <button id="dispatch" class="primary" ${next ? "" : "disabled"}>${label} &nbsp; →</button></div>
+    ${showReason ? `<p class="note warning">${escape(out.reason)}</p>` : ""}
+    ${out.outbox.map(row => transferRow(row, out)).join("")}`;
+  $("#change").onclick = openSetup;
+  $("#advance").onclick = () => send({op:"advance"});
   $("#fault").value = selected;
   $("#fault").onchange = () => $("#tip").textContent = faultTips[$("#fault").value];
   $("#fault").onchange();
   $("#dispatch").onclick = () => send({op:"dispatch", fault:$("#fault").value});
+  document.querySelectorAll(".actions button").forEach(button =>
+    button.onclick = () => send({op:button.dataset.op, id:button.dataset.id}));
+  if (focus === "advance") $("#advance").focus({preventScroll:true});
+  if (focus === "dispatch") $(next ? "#dispatch" : "#queueState").focus({preventScroll:true});
 }
 function renderEvents(out) {
   const max = out.events.at(-1)?.revision || 0;
@@ -223,5 +270,15 @@ $("#inspect").onclick = () => {
   $("#json").showModal();
 };
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
-$("#reset").onclick = () => send({op:"reset"});
+function openSetup() {
+  $("#policy").value = last.policy.toLowerCase();
+  $("#opening").value = openingAmount(last);
+  $("#setup").showModal();
+}
+$("#scenario").onsubmit = e => {
+  e.preventDefault();
+  $("#setup").close();
+  send({op:"reset", policy:$("#policy").value, amount:Number($("#opening").value)});
+};
+$("#reset").onclick = () => design === "modular" && last ? openSetup() : send({op:"reset"});
 send({op:"read"});

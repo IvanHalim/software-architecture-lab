@@ -6,12 +6,13 @@ using Lab;
 const string usage = """
     Software Architecture Lab  /  .NET 10
       demo
-      serve     [--port 5080] [--provider http://127.0.0.1:5081]
+      serve     [--port 5080] [--provider http://127.0.0.1:5081] [--policy scheduled]
       provider  [--port 5081] [--data DIRECTORY]
-      run       --design NAME --file FILE.jsonl [--data DIRECTORY] [--provider URL]
+      run       --design NAME --file FILE.jsonl [--data DIRECTORY] [--provider URL] [--policy scheduled]
       bench     [--rounds 5] [--csv results/benchmark.csv]
 
     Designs: script, layered, hexagonal, modular, events
+    Modular policies: immediate (default for a new fund), scheduled
     With no arguments, demo runs. Use '-' for standard input in place of a file.
     Each invocation uses temporary databases unless --data is specified.
     """;
@@ -29,9 +30,9 @@ try
     string[] allowed = action switch
     {
         "demo" => [],
-        "serve" => ["--port", "--provider"],
+        "serve" => ["--port", "--provider", "--policy"],
         "provider" => ["--port", "--data"],
-        "run" => ["--design", "--file", "--data", "--provider"],
+        "run" => ["--design", "--file", "--data", "--provider", "--policy"],
         "bench" => ["--rounds", "--csv"],
         _ => throw new ArgumentException(usage)
     };
@@ -66,6 +67,7 @@ try
         remote = new HttpProvider(client);
     }
 
+    RetryPolicy? policy = options.TryGetValue("--policy", out var mode) ? Experiment.ParsePolicy(mode) : null;
     switch (action)
     {
         case "demo":
@@ -76,7 +78,7 @@ try
                 Number("--rounds", 5, 100));
             break;
         case "run":
-            var lab = new Experiment(Required("--design"), folder, remote);
+            var lab = new Experiment(Required("--design"), folder, remote, policy);
             var path = Required("--file");
             var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
             {
@@ -96,7 +98,7 @@ try
         case "serve" or "provider":
             var isProvider = action == "provider";
             var port = Number("--port", isProvider ? 5081 : 5080, 65535);
-            await Server.Run(folder, isProvider, port, remote);
+            await Server.Run(folder, isProvider, port, remote, policy);
             break;
     }
     return 0;

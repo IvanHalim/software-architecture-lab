@@ -54,6 +54,24 @@ def host(dll, role, port, *options):
                     process.kill()
 
 
+def exhaust(payout, fault):
+    """G-01 fails at ticks 0, 1 and 3. A second eligible transfer can run at tick 0."""
+    dispatch = {"op": "dispatch", "fault": fault}
+    assert request(payout, dispatch)["delivery"] == "Retry"
+    if fault == "offlineFirst":
+        paid = request(payout, dispatch)
+        assert paid["head"]["paid"] == 40 and paid["tick"] == 0
+    assert request(payout, dispatch)["delivery"] == "Deferred"
+    request(payout, {"op": "advance"})
+    assert request(payout, dispatch)["outbox"][0]["nextTick"] == 3
+    request(payout, {"op": "advance"})
+    request(payout, {"op": "advance"})
+    review = request(payout, dispatch)
+    assert review["delivery"] == "Review" and review["tick"] == 3
+    assert review["head"]["reserved"] == 60 and review["outbox"][0]["attempts"] == 3
+    return review["outbox"][0]["transfer"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--configuration", default="Release")
@@ -78,6 +96,8 @@ def main():
 
         payout = url + "/api/modular"
         dispatch = {"op": "dispatch"}
+        reset = {"op": "reset", "policy": "scheduled"}
+        reconcile = {"op": "reconcile", "id": "G-01"}
         assert request(payout, dispatch)["delivery"] == "Retry"
         with host(dll, "provider", port + 1, "--data", folder):
             broken = request(payout, {**dispatch, "fault": "lostReply"})
@@ -88,7 +108,40 @@ def main():
             assert paid["head"]["paid"] == 60 and paid["outbox"][0]["attempts"] == 3
             assert request(provider_url + "/receipts/count")["count"] == 1
             assert request(payout, dispatch)["delivery"] == "Empty"
-    print("HTTP smoke test passed. Provider offline, lost reply, restart, one receipt.")
+
+            # The provider keeps its ledger across workbench resets. Check only this fund's keys.
+            request(payout, reset)
+            transfer = exhaust(payout, "missingDecision")
+            receipt_url = provider_url + "/receipts/" + transfer["key"]
+            assert request(receipt_url) == {"transfer": transfer, "paid": True}
+            assert request(provider_url + "/receipts/count")["count"] == 2
+
+        offline = request(payout, reconcile)
+        assert offline["delivery"] == "Unresolved" and offline["outbox"][0]["review"]
+        assert offline["head"]["reserved"] == 60
+        with host(dll, "provider", port + 1, "--data", folder):
+            for _ in range(2):
+                settled = request(payout, reconcile)
+                assert settled["delivery"] == "Paid" and settled["head"]["paid"] == 60
+                assert settled["outbox"][0]["done"] and settled["outbox"][0]["attempts"] == 3
+            assert request(provider_url + "/receipts/count")["count"] == 2
+
+            request(payout, {**reset, "amount": 40})
+            transfer = exhaust(payout, "offlineFirst")
+            request(provider_url + "/receipts/" + transfer["key"], expected=404)
+            missing = request(payout, reconcile)
+            assert missing["delivery"] == "Unresolved" and missing["head"]["reserved"] == 60
+            assert request(provider_url + "/receipts/count")["count"] == 3
+            resumed = request(payout, {"op": "resume", "id": "G-01"})
+            assert resumed["outbox"][0]["transfer"] == transfer
+            done = request(payout, dispatch)
+            assert [e["attempts"] for e in done["outbox"]] == [4, 1]
+            assert done["head"]["paid"] == 100 and done["queueState"] == "Empty"
+            for row in done["outbox"]:
+                receipt = request(provider_url + "/receipts/" + row["transfer"]["key"])
+                assert receipt == {"transfer": row["transfer"], "paid": True}
+            assert request(provider_url + "/receipts/count")["count"] == 4
+    print("HTTP smoke test passed. Offline provider, restart, receipt lookup and resumed delivery.")
 
 
 if __name__ == "__main__":
