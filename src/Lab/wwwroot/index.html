@@ -52,6 +52,26 @@
     </section>
     <footer>Each design has its own temporary database. Stopping the lab clears this session.</footer>
   </main>
+  <dialog id="setup" aria-labelledby="setupTitle">
+    <form id="scenario">
+      <h2 id="setupTitle">Reset modular design</h2>
+      <p class="note">Start at tick 0 with fresh local data. A separate provider keeps its receipts.</p>
+      <label>Retry policy
+        <select name="policy" id="policy">
+          <option value="immediate">Immediate · oldest first</option>
+          <option value="scheduled">Scheduled · earliest due first</option>
+        </select>
+      </label>
+      <label>Opening grants
+        <select name="amount" id="opening">
+          <option value="50">60 + 50 · G-02 pending</option>
+          <option value="40">60 + 40 · both reserved</option>
+        </select>
+      </label>
+      <p class="note">Try both policies with 60 + 40. Which grant gets the second attempt if G-01 keeps failing?</p>
+      <div class="row"><button class="soft" type="button" data-close>Cancel</button><button class="primary">Start over</button></div>
+    </form>
+  </dialog>
   <dialog id="create">
     <form id="proposal">
       <h2>New grant request</h2>

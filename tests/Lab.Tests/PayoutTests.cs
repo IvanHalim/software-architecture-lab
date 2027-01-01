@@ -114,6 +114,8 @@ public sealed class PayoutTests : InFolder
         private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public long Count => provider.Count;
 
+        public Task<Receipt?> Lookup(Transfer expected, CancellationToken token) => provider.Lookup(expected, token);
+
         public async Task<Receipt> Send(PaymentRequest request, CancellationToken token)
         {
             if (Interlocked.Increment(ref arrivals) == 2) ready.SetResult();
